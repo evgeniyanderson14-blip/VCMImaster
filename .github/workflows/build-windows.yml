@@ -1,4 +1,4 @@
-name: Build VCMI 1.7.5 — Magical Luck (Windows)
+name: Build VCMI 1.7.5 — Master Skill (Windows)
 
 on:
   push:
@@ -12,17 +12,18 @@ jobs:
   build-windows-x64:
     runs-on: windows-2025
     timeout-minutes: 180
+
     env:
-      VCMI_PACKAGE_FILE_NAME: VCMI-Magical-Luck-1.7.5-x64
-      VCMI_PACKAGE_BUILD: magical-luck
-      VCMI_PACKAGE_NAME_SUFFIX: (Magical Luck)
+      VCMI_PACKAGE_FILE_NAME: VCMI-Master-Skill-1.7.5-x64
+      VCMI_PACKAGE_BUILD: master-skill
+      VCMI_PACKAGE_NAME_SUFFIX: (Master Skill)
       VCMI_PACKAGE_GOLDMASTER: OFF
 
     steps:
       - name: Checkout build configuration
         uses: actions/checkout@v4
 
-      - name: Checkout VCMI 1.7.5 source and submodules
+      - name: Checkout VCMI 1.7.5 source
         uses: actions/checkout@v4
         with:
           repository: vcmi/vcmi
@@ -30,12 +31,24 @@ jobs:
           path: vcmi-source
           submodules: recursive
 
-      - name: Apply Magical Luck patch
-        shell: bash
+      # Explicitly initialize submodules as well. The Windows Conan profile
+      # used below is stored in the dependencies submodule.
+      - name: Ensure VCMI submodules are initialized
+        shell: pwsh
+        working-directory: vcmi-source
         run: |
-          cd vcmi-source
-          git apply --check ../vcmi-1.7.5-magical-luck.patch
-          git apply ../vcmi-1.7.5-magical-luck.patch
+          git submodule sync --recursive
+          git submodule update --init --recursive
+          if (!(Test-Path "dependencies/conan_profiles/msvc-x64")) {
+            throw "Missing dependencies/conan_profiles/msvc-x64. VCMI dependencies submodule was not initialized."
+          }
+
+      - name: Apply Master Skill patch
+        shell: bash
+        working-directory: vcmi-source
+        run: |
+          git apply --check ../vcmi-master-skill.patch
+          git apply ../vcmi-master-skill.patch
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -44,7 +57,9 @@ jobs:
 
       - name: Install Conan
         shell: pwsh
-        run: python -m pip install --upgrade pip conan
+        run: |
+          python -m pip install --upgrade pip conan
+          conan --version
 
       - name: Set up MSVC
         uses: ilammy/msvc-dev-cmd@v1
@@ -56,13 +71,16 @@ jobs:
         shell: bash
         working-directory: vcmi-source
         run: |
-          conan profile detect
+          conan profile detect --force
           source CI/install_conan_dependencies.sh dependencies-windows-x64
 
       - name: Install project dependencies
         shell: pwsh
         working-directory: vcmi-source
         run: |
+          if (!(Test-Path "dependencies/conan_profiles/msvc-x64")) {
+            throw "Conan profile is missing after dependency setup."
+          }
           conan install . `
             --output-folder=conan-generated `
             --build=never `
@@ -72,7 +90,11 @@ jobs:
             --conf="tools.env.virtualenv:powershell=pwsh" `
             --conf="tools.microsoft.msbuild:vs_version=18" `
             -o "&:target_pre_windows10=True"
-          "CONANRUN_PWSH_SCRIPT=$((Resolve-Path conan-generated/conanrun.ps1).Path)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          if ($LASTEXITCODE -ne 0) {
+            throw "Conan dependency installation failed."
+          }
+          "CONANRUN_PWSH_SCRIPT=$((Resolve-Path conan-generated/conanrun.ps1).Path)" |
+            Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Configure
         shell: pwsh
@@ -80,13 +102,15 @@ jobs:
         run: |
           . $env:CONANRUN_PWSH_SCRIPT
           cmake --preset windows-msvc-ninja-release -DENABLE_MMAI=OFF
+          if ($LASTEXITCODE -ne 0) { throw "CMake configure failed." }
 
       - name: Compile
         shell: pwsh
         working-directory: vcmi-source
         run: |
           . $env:CONANRUN_PWSH_SCRIPT
-          cmake --build --preset windows-msvc-ninja-release
+          cmake --build --preset windows-msvc-ninja-release --parallel
+          if ($LASTEXITCODE -ne 0) { throw "VCMI compilation failed." }
 
       - name: Package application archive
         shell: pwsh
@@ -95,6 +119,7 @@ jobs:
           . $env:CONANRUN_PWSH_SCRIPT
           Push-Location out/build/windows-msvc-ninja-release
           cpack -C RelWithDebInfo
+          if ($LASTEXITCODE -ne 0) { throw "CPack packaging failed." }
           Pop-Location
 
       - name: Extract packaged application
@@ -119,9 +144,9 @@ jobs:
         run: >-
           CI\wininstaller\build_installer.cmd
           "1.7.5"
-          "magical-luck"
+          "master-skill"
           "x64"
-          "VCMI Magical Luck"
+          "VCMI Master Skill"
           "%VCMI_PACKAGE_FILE_NAME%"
           "%GITHUB_WORKSPACE%\artifact\extracted"
           "%GITHUB_WORKSPACE%\vcmi-source\ucrt"
@@ -129,7 +154,16 @@ jobs:
       - name: Upload Windows installer
         uses: actions/upload-artifact@v4
         with:
-          name: VCMI-Magical-Luck-1.7.5-Windows-x64
+          name: VCMI-Master-Skill-1.7.5-Windows-x64
           path: vcmi-source/CI/wininstaller/Output/*.exe
           if-no-files-found: error
           compression-level: 0
+
+      - name: Upload debug symbols
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: VCMI-Master-Skill-Windows-x64-symbols
+          path: vcmi-source/out/build/windows-msvc-ninja-release/*.pdb
+          if-no-files-found: ignore
+          
