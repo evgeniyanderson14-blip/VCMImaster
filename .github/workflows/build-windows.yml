@@ -1,1 +1,135 @@
+name: Build VCMI 1.7.5 — Magical Luck (Windows)
 
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows-x64:
+    runs-on: windows-2025
+    timeout-minutes: 180
+    env:
+      VCMI_PACKAGE_FILE_NAME: VCMI-Magical-Luck-1.7.5-x64
+      VCMI_PACKAGE_BUILD: magical-luck
+      VCMI_PACKAGE_NAME_SUFFIX: (Magical Luck)
+      VCMI_PACKAGE_GOLDMASTER: OFF
+
+    steps:
+      - name: Checkout build configuration
+        uses: actions/checkout@v4
+
+      - name: Checkout VCMI 1.7.5 source and submodules
+        uses: actions/checkout@v4
+        with:
+          repository: vcmi/vcmi
+          ref: 1.7.5
+          path: vcmi-source
+          submodules: recursive
+
+      - name: Apply Magical Luck patch
+        shell: bash
+        run: |
+          cd vcmi-source
+          git apply --check ../vcmi-1.7.5-magical-luck.patch
+          git apply ../vcmi-1.7.5-magical-luck.patch
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Conan
+        shell: pwsh
+        run: python -m pip install --upgrade pip conan
+
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+          toolset: '14.29'
+
+      - name: Restore prebuilt Conan dependencies
+        shell: bash
+        working-directory: vcmi-source
+        run: |
+          conan profile detect
+          source CI/install_conan_dependencies.sh dependencies-windows-x64
+
+      - name: Install project dependencies
+        shell: pwsh
+        working-directory: vcmi-source
+        run: |
+          conan install . `
+            --output-folder=conan-generated `
+            --build=never `
+            --profile=dependencies/conan_profiles/msvc-x64 `
+            --conf="tools.cmake.cmaketoolchain:generator=Ninja" `
+            --conf="tools.cmake.cmaketoolchain:extra_variables={'CMAKE_MSVC_RUNTIME_LIBRARY': 'MultiThreadedDLL'}" `
+            --conf="tools.env.virtualenv:powershell=pwsh" `
+            --conf="tools.microsoft.msbuild:vs_version=18" `
+            -o "&:target_pre_windows10=True"
+          "CONANRUN_PWSH_SCRIPT=$((Resolve-Path conan-generated/conanrun.ps1).Path)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Configure
+        shell: pwsh
+        working-directory: vcmi-source
+        run: |
+          . $env:CONANRUN_PWSH_SCRIPT
+          cmake --preset windows-msvc-ninja-release -DENABLE_MMAI=OFF
+
+      - name: Compile
+        shell: pwsh
+        working-directory: vcmi-source
+        run: |
+          . $env:CONANRUN_PWSH_SCRIPT
+          cmake --build --preset windows-msvc-ninja-release
+
+      - name: Package application archive
+        shell: pwsh
+        working-directory: vcmi-source
+        run: |
+          . $env:CONANRUN_PWSH_SCRIPT
+          Push-Location out/build/windows-msvc-ninja-release
+          cpack -C RelWithDebInfo
+          Pop-Location
+
+      - name: Extract packaged application
+        shell: pwsh
+        working-directory: vcmi-source
+        run: |
+          $archive = "out/build/windows-msvc-ninja-release/$env:VCMI_PACKAGE_FILE_NAME.zip"
+          if (!(Test-Path $archive)) { throw "CPack archive not found: $archive" }
+          New-Item -ItemType Directory -Force -Path "$env:GITHUB_WORKSPACE/artifact/extracted" | Out-Null
+          Expand-Archive -Path $archive -DestinationPath "$env:GITHUB_WORKSPACE/artifact/extracted" -Force
+
+      - name: Prepare installer tools
+        shell: bash
+        working-directory: vcmi-source
+        run: |
+          source CI/wininstaller/download_ucrt.sh msvc-x64
+          choco install innosetup --no-progress -y
+
+      - name: Build Windows installer
+        shell: cmd
+        working-directory: vcmi-source
+        run: >-
+          CI\wininstaller\build_installer.cmd
+          "1.7.5"
+          "magical-luck"
+          "x64"
+          "VCMI Magical Luck"
+          "%VCMI_PACKAGE_FILE_NAME%"
+          "%GITHUB_WORKSPACE%\artifact\extracted"
+          "%GITHUB_WORKSPACE%\vcmi-source\ucrt"
+
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: VCMI-Magical-Luck-1.7.5-Windows-x64
+          path: vcmi-source/CI/wininstaller/Output/*.exe
+          if-no-files-found: error
+          compression-level: 0
