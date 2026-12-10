@@ -181,7 +181,7 @@ index 49e2752..2056184 100644
  	},
  	"onlyOnWaterMap" : {
 diff --git a/lib/CSkillHandler.cpp b/lib/CSkillHandler.cpp
-index b771192..8c71962 100644
+index b771192..babc54e 100644
 --- a/lib/CSkillHandler.cpp
 +++ b/lib/CSkillHandler.cpp
 @@ -50,6 +50,8 @@ int32_t CSkill::getIconIndex() const
@@ -193,7 +193,7 @@ index b771192..8c71962 100644
  	return getIconIndex() + skillMasterLevel;
  }
  
-@@ -87,9 +89,11 @@ std::string CSkill::getDescriptionTranslated(int level) const
+@@ -87,13 +89,21 @@ std::string CSkill::getDescriptionTranslated(int level) const
  
  void CSkill::registerIcons(const IconRegistar & cb) const
  {
@@ -205,9 +205,22 @@ index b771192..8c71962 100644
 +			? GameConstants::SKILL_QUANTITY * 4 + id.getNum()
 +			: 2 + level + 3 * id.getNum();
  		const LevelInfo & skillAtLevel = at(level);
- 		cb(frame, 0, "SECSK32", skillAtLevel.iconSmall);
- 		cb(frame, 0, "SECSKILL", skillAtLevel.iconMedium);
-@@ -187,13 +191,17 @@ std::vector<JsonNode> CSkillHandler::loadLegacyData()
+-		cb(frame, 0, "SECSK32", skillAtLevel.iconSmall);
+-		cb(frame, 0, "SECSKILL", skillAtLevel.iconMedium);
+-		cb(frame, 0, "SECSK82", skillAtLevel.iconLarge);
++		const LevelInfo & expertLevel = at(MasteryLevel::EXPERT);
++		// Master icons are optional. Fall back independently for each size,
++		// so older mods and partially supplied icon sets remain compatible.
++		const auto & iconSmall = level == MasteryLevel::MASTER && skillAtLevel.iconSmall.empty() ? expertLevel.iconSmall : skillAtLevel.iconSmall;
++		const auto & iconMedium = level == MasteryLevel::MASTER && skillAtLevel.iconMedium.empty() ? expertLevel.iconMedium : skillAtLevel.iconMedium;
++		const auto & iconLarge = level == MasteryLevel::MASTER && skillAtLevel.iconLarge.empty() ? expertLevel.iconLarge : skillAtLevel.iconLarge;
++		cb(frame, 0, "SECSK32", iconSmall);
++		cb(frame, 0, "SECSKILL", iconMedium);
++		cb(frame, 0, "SECSK82", iconLarge);
+ 	}
+ }
+ 
+@@ -187,13 +197,17 @@ std::vector<JsonNode> CSkillHandler::loadLegacyData()
  	{
  		JsonNode skillNode;
  		skillNode["name"].String() = skillNames[id];
@@ -226,7 +239,7 @@ index b771192..8c71962 100644
  		legacyData.push_back(skillNode);
  	}
  	objects.resize(legacyData.size());
-@@ -260,7 +268,7 @@ std::shared_ptr<CSkill> CSkillHandler::loadFromJson(const std::string & scope, c
+@@ -260,7 +274,7 @@ std::shared_ptr<CSkill> CSkillHandler::loadFromJson(const std::string & scope, c
  	}
  	for(int level = 1; level < NSecondarySkill::levels.size(); level++)
  	{
@@ -235,7 +248,7 @@ index b771192..8c71962 100644
  		const JsonNode & levelNode = json[levelName];
  		// parse bonus effects
  		for(const auto & b : levelNode["effects"].Struct())
-@@ -320,6 +328,13 @@ void CSkillHandler::beforeValidate(JsonNode & object)
+@@ -320,6 +334,13 @@ void CSkillHandler::beforeValidate(JsonNode & object)
  	inheritNode("advanced");
  	inheritNode("expert");
  
