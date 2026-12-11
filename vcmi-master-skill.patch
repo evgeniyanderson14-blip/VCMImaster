@@ -36,11 +36,40 @@ index 039759a..b56ad50 100644
  	}
  
  	if(score >= 2 || (score >= 1 && upgradesLeft <= 1))
+diff --git a/client/lobby/CBonusSelection.cpp b/client/lobby/CBonusSelection.cpp
+index ef7ffd3..fd8a6c8 100644
+--- a/client/lobby/CBonusSelection.cpp
++++ b/client/lobby/CBonusSelection.cpp
+@@ -317,9 +317,12 @@ void CBonusSelection::createBonusesIcons()
+ 				desc.replaceTextID(TextIdentifier("core", "skilllev", bonusValue.mastery - 1).get());
+ 				desc.replaceName(bonusValue.skill);
+ 				if (!skill->at(bonusValue.mastery).scenarioBonus.empty())
+-					picName = skill->at(bonusValue.mastery).scenarioBonus.empty();
++					picName = skill->at(bonusValue.mastery).scenarioBonus;
+ 				else
+-					picNumber = bonusValue.skill.getNum() * 3 + bonusValue.mastery - 1;
++					// SSKILBON.DEF uses its own three-frames-per-skill layout.
++					// If Master has no campaign image, reuse its Expert frame.
++					picNumber = bonusValue.skill.getNum() * 3
++						+ std::min<int>(bonusValue.mastery, MasteryLevel::EXPERT) - 1;
+ 				break;
+ 			}
+ 			case CampaignBonusType::RESOURCE:
 diff --git a/client/widgets/CComponent.cpp b/client/widgets/CComponent.cpp
-index 2e0df7e..a211c91 100644
+index 2e0df7e..2a5d426 100644
 --- a/client/widgets/CComponent.cpp
 +++ b/client/widgets/CComponent.cpp
-@@ -296,7 +296,7 @@ std::string CComponent::getSubtitle() const
+@@ -197,7 +197,8 @@ size_t CComponent::getIndex() const
+ 		case ComponentType::MANA:
+ 			return 5; // for whatever reason, in H3 mana points icon is located in primary skills icons
+ 		case ComponentType::SEC_SKILL:
+-			return data.subType.getNum() * 3 + 3 + data.value.value_or(1) - 1;
++			return data.subType.as<SecondarySkill>().toSkill()->getIconIndex(
++				static_cast<uint8_t>(std::max(1, data.value.value_or(1)) - 1));
+ 		case ComponentType::RESOURCE:
+ 		case ComponentType::RESOURCE_PER_DAY:
+ 			return data.subType.getNum();
+@@ -296,7 +297,7 @@ std::string CComponent::getSubtitle() const
  			return boost::str(boost::format("%+d %s") % data.value.value_or(0) % LIBRARY->generaltexth->allTexts[387]);
  		case ComponentType::SEC_SKILL:
  			if (data.value)
@@ -97,7 +126,7 @@ index 507d301..d6e9a91 100644
  		secSkillNames[g]->setText(skillName);
  		secSkillValues[g]->setText(skillValue);
 diff --git a/client/windows/CKingdomInterface.cpp b/client/windows/CKingdomInterface.cpp
-index a9100c7..62cd476 100644
+index a9100c7..e98c765 100644
 --- a/client/windows/CKingdomInterface.cpp
 +++ b/client/windows/CKingdomInterface.cpp
 @@ -149,7 +149,7 @@ std::string InfoBoxAbstractHeroData::getValueText()
@@ -109,6 +138,15 @@ index a9100c7..62cd476 100644
  			else
  				return "";
  		}
+@@ -247,7 +247,7 @@ size_t InfoBoxAbstractHeroData::getImageIndex()
+ 		{
+ 			si64 value = getValue();
+ 			if (value)
+-				return getSubID()*3 + value + 2;
++				return SecondarySkill(getSubID()).toSkill()->getIconIndex(static_cast<uint8_t>(value - 1));
+ 			else
+ 				return 0;//FIXME: Should be transparent instead of empty
+ 		}
 @@ -361,7 +361,7 @@ std::string InfoBoxHeroData::getHoverText()
  	case HERO_SECONDARY_SKILL:
  		if (hero->secSkills.size() > index)
@@ -118,6 +156,19 @@ index a9100c7..62cd476 100644
  			std::string skill = hero->secSkills[index].first.toEntity(LIBRARY)->getNameTranslated();
  			return boost::str(boost::format(LIBRARY->generaltexth->heroscrn[21]) % level % skill);
  		}
+diff --git a/client/windows/GUIClasses.cpp b/client/windows/GUIClasses.cpp
+index b212c3b..b66de58 100644
+--- a/client/windows/GUIClasses.cpp
++++ b/client/windows/GUIClasses.cpp
+@@ -1190,7 +1190,7 @@ CUnivConfirmWindow::CUnivConfirmWindow(CUniversityWindow * owner_, SecondarySkil
+ 	clerkSpeech = std::make_shared<CTextBox>(text, Rect(speechFrameX + clerkTextInsetX, speechFrameY + clerkTextInsetY, speechFrameWidth - 2 * clerkTextInsetX, speechFrameHeight - 2 * clerkTextInsetY), 0, FONT_SMALL, ETextAlignment::CENTER, Colors::WHITE);
+ 
+ 	name = std::make_shared<CLabel>(centerX, 37,  FONT_SMALL, ETextAlignment::CENTER, Colors::WHITE, SKILL.toEntity(LIBRARY)->getNameTranslated());
+-	icon = std::make_shared<CAnimImage>(AnimationPath::builtin("SECSKILL"), SKILL.getNum()*3+3);
++	icon = std::make_shared<CAnimImage>(AnimationPath::builtin("SECSKILL"), SKILL.toSkill()->getIconIndex(0));
+ 	icon->center(Point(pos.x + centerX, pos.y + 71));
+ 	level = std::make_shared<CLabel>(centerX, 105, FONT_SMALL, ETextAlignment::CENTER, Colors::WHITE, LIBRARY->generaltexth->levels[1]);
+ 
 diff --git a/client/windows/wiki/WikiHeroContent.cpp b/client/windows/wiki/WikiHeroContent.cpp
 index 316d8e9..ed78ad8 100644
 --- a/client/windows/wiki/WikiHeroContent.cpp
@@ -131,8 +182,21 @@ index 316d8e9..ed78ad8 100644
  				? LIBRARY->generaltexth->levels[level - 1]
  				: std::to_string(level);
  			widgets.push_back(std::make_shared<CLabel>(
+diff --git a/client/windows/wiki/WikiModContent.cpp b/client/windows/wiki/WikiModContent.cpp
+index 30dee6d..f582859 100644
+--- a/client/windows/wiki/WikiModContent.cpp
++++ b/client/windows/wiki/WikiModContent.cpp
+@@ -386,7 +386,7 @@ std::vector<std::shared_ptr<CIntObject>> buildModContent(
+ 			for(const CSkill * sk : entries)
+ 				addIconRow(
+ 					AnimationPath::builtin("SECSK32"),
+-					(size_t)(sk->getIndex() * 3 + 3),
++					(size_t)sk->getIconIndex(0),
+ 					iIconW, iRowH,
+ 					sk->getNameTranslated(),
+ 					WikiCategory::SKILL, sk->getJsonKey(),
 diff --git a/client/windows/wiki/WikiWindow.cpp b/client/windows/wiki/WikiWindow.cpp
-index 99242cb..5992425 100644
+index 99242cb..31f139d 100644
 --- a/client/windows/wiki/WikiWindow.cpp
 +++ b/client/windows/wiki/WikiWindow.cpp
 @@ -562,7 +562,7 @@ WikiWindow::WikiWindow(WikiWindow::Style style_, std::optional<WikiEntryKey> ini
@@ -165,6 +229,15 @@ index 99242cb..5992425 100644
  				{
  					const std::string ld = skill->getDescriptionTranslated(lvl);
  					if(!ld.empty())
+@@ -619,7 +619,7 @@ WikiWindow::WikiWindow(WikiWindow::Style style_, std::optional<WikiEntryKey> ini
+ 				categoryEntries[iSkill].push_back({
+ 					skill->getJsonKey(),
+ 					skill->getNameTranslated(), desc,
+-					WikiIconInfo{ AnimationPath::builtin("SECSK32"), static_cast<size_t>(skill->getIndex() * 3 + 3), 0 },
++					WikiIconInfo{ AnimationPath::builtin("SECSK32"), static_cast<size_t>(skill->getIconIndex(0)), 0 },
+ 					skill->getModScope(), ""
+ 				});
+ 			}
 diff --git a/config/schemas/skill.json b/config/schemas/skill.json
 index 49e2752..2056184 100644
 --- a/config/schemas/skill.json
@@ -181,46 +254,85 @@ index 49e2752..2056184 100644
  	},
  	"onlyOnWaterMap" : {
 diff --git a/lib/CSkillHandler.cpp b/lib/CSkillHandler.cpp
-index b771192..babc54e 100644
+index b771192..6b2f8ee 100644
 --- a/lib/CSkillHandler.cpp
 +++ b/lib/CSkillHandler.cpp
-@@ -50,6 +50,8 @@ int32_t CSkill::getIconIndex() const
- 
- int32_t CSkill::getIconIndex(uint8_t skillMasterLevel) const
- {
-+	if(skillMasterLevel == 3)
-+		return GameConstants::SKILL_QUANTITY * 4 + id.getNum(); // dedicated Master icon frame
- 	return getIconIndex() + skillMasterLevel;
+@@ -48,9 +48,43 @@ int32_t CSkill::getIconIndex() const
+ 	return getIndex() * 3 + 3; // Base master level
  }
  
-@@ -87,13 +89,21 @@ std::string CSkill::getDescriptionTranslated(int level) const
++bool CSkill::hasCustomMasterIcons() const
++{
++	const LevelInfo & master = at(MasteryLevel::MASTER);
++	const LevelInfo & expert = at(MasteryLevel::EXPERT);
++
++	// An omitted Master images block is inherited from Expert during JSON
++	// validation. In that case the paths are identical and Master should use
++	// the existing Expert frame instead of an unpopulated new frame.
++	// A dedicated frame is shared by all three UI sprite lists. Only allocate
++	// it when all three Master images are available; otherwise the entire
++	// Master level must reuse Expert so no size can point at a missing frame.
++	return !master.iconSmall.empty()
++		&& !master.iconMedium.empty()
++		&& !master.iconLarge.empty()
++		&& (master.iconSmall != expert.iconSmall
++			|| master.iconMedium != expert.iconMedium
++			|| master.iconLarge != expert.iconLarge);
++}
++
++int32_t CSkill::getMasterIconFrameIndex() const
++{
++	// CSkillHandler assigns a collision-free range after all skills are loaded.
++	// The fallback keeps standalone CSkill instances (for example in unit
++	// tests) deterministic before handler finalization.
++	if(masterIconFrameIndex >= 0)
++		return masterIconFrameIndex;
++
++	return GameConstants::SKILL_QUANTITY * 4 + id.getNum();
++}
++
+ int32_t CSkill::getIconIndex(uint8_t skillMasterLevel) const
+ {
+-	return getIconIndex() + skillMasterLevel;
++	if(skillMasterLevel == MasteryLevel::MASTER - 1 && hasCustomMasterIcons())
++		return getMasterIconFrameIndex();
++
++	// Master without its own images explicitly reuses Expert's sprite frame.
++	return getIconIndex() + std::min<uint8_t>(skillMasterLevel, MasteryLevel::EXPERT - 1);
+ }
+ 
+ std::string CSkill::getNameTextID() const
+@@ -87,14 +121,27 @@ std::string CSkill::getDescriptionTranslated(int level) const
  
  void CSkill::registerIcons(const IconRegistar & cb) const
  {
 -	for(int level = 1; level <= 3; level++)
-+	for(int level = 1; level <= 4; level++)
++	// Basic, Advanced and Expert keep their original frame numbering so the
++	// built-in Heroes III sprite sheets remain compatible.
++	for(int level = MasteryLevel::BASIC; level <= MasteryLevel::EXPERT; level++)
  	{
 -		int frame = 2 + level + 3 * id.getNum();
-+		int frame = level == 4
-+			? GameConstants::SKILL_QUANTITY * 4 + id.getNum()
-+			: 2 + level + 3 * id.getNum();
++		const int frame = getIconIndex(level - 1);
  		const LevelInfo & skillAtLevel = at(level);
--		cb(frame, 0, "SECSK32", skillAtLevel.iconSmall);
--		cb(frame, 0, "SECSKILL", skillAtLevel.iconMedium);
--		cb(frame, 0, "SECSK82", skillAtLevel.iconLarge);
-+		const LevelInfo & expertLevel = at(MasteryLevel::EXPERT);
-+		// Master icons are optional. Fall back independently for each size,
-+		// so older mods and partially supplied icon sets remain compatible.
-+		const auto & iconSmall = level == MasteryLevel::MASTER && skillAtLevel.iconSmall.empty() ? expertLevel.iconSmall : skillAtLevel.iconSmall;
-+		const auto & iconMedium = level == MasteryLevel::MASTER && skillAtLevel.iconMedium.empty() ? expertLevel.iconMedium : skillAtLevel.iconMedium;
-+		const auto & iconLarge = level == MasteryLevel::MASTER && skillAtLevel.iconLarge.empty() ? expertLevel.iconLarge : skillAtLevel.iconLarge;
-+		cb(frame, 0, "SECSK32", iconSmall);
-+		cb(frame, 0, "SECSKILL", iconMedium);
-+		cb(frame, 0, "SECSK82", iconLarge);
+ 		cb(frame, 0, "SECSK32", skillAtLevel.iconSmall);
+ 		cb(frame, 0, "SECSKILL", skillAtLevel.iconMedium);
+ 		cb(frame, 0, "SECSK82", skillAtLevel.iconLarge);
  	}
++
++	// Register a separate Master frame only when Master really has different
++	// icon files. Otherwise getIconIndex(MASTER - 1) aliases the Expert frame.
++	if(hasCustomMasterIcons())
++	{
++		const int frame = getMasterIconFrameIndex();
++		const LevelInfo & skillAtLevel = at(MasteryLevel::MASTER);
++		cb(frame, 0, "SECSK32", skillAtLevel.iconSmall);
++		cb(frame, 0, "SECSKILL", skillAtLevel.iconMedium);
++		cb(frame, 0, "SECSK82", skillAtLevel.iconLarge);
++	}
  }
  
-@@ -187,13 +197,17 @@ std::vector<JsonNode> CSkillHandler::loadLegacyData()
+ SecondarySkill CSkill::getId() const
+@@ -187,13 +234,17 @@ std::vector<JsonNode> CSkillHandler::loadLegacyData()
  	{
  		JsonNode skillNode;
  		skillNode["name"].String() = skillNames[id];
@@ -239,7 +351,7 @@ index b771192..babc54e 100644
  		legacyData.push_back(skillNode);
  	}
  	objects.resize(legacyData.size());
-@@ -260,7 +274,7 @@ std::shared_ptr<CSkill> CSkillHandler::loadFromJson(const std::string & scope, c
+@@ -260,7 +311,7 @@ std::shared_ptr<CSkill> CSkillHandler::loadFromJson(const std::string & scope, c
  	}
  	for(int level = 1; level < NSecondarySkill::levels.size(); level++)
  	{
@@ -248,7 +360,23 @@ index b771192..babc54e 100644
  		const JsonNode & levelNode = json[levelName];
  		// parse bonus effects
  		for(const auto & b : levelNode["effects"].Struct())
-@@ -320,6 +334,13 @@ void CSkillHandler::beforeValidate(JsonNode & object)
+@@ -305,6 +356,15 @@ std::shared_ptr<CSkill> CSkillHandler::loadFromJson(const std::string & scope, c
+ 
+ void CSkillHandler::afterLoadFinalization()
+ {
++	// Keep Master frames outside both the original three-level sprite range
++	// and the Expert frames of any additional skills supplied by mods.
++	const int32_t firstMasterFrame = std::max<int32_t>(
++		GameConstants::SKILL_QUANTITY * 4,
++		static_cast<int32_t>(objects.size() * 3 + 3));
++
++	for(const auto & skill : objects)
++		if(skill)
++			skill->masterIconFrameIndex = firstMasterFrame + skill->getIndex();
+ }
+ 
+ void CSkillHandler::beforeValidate(JsonNode & object)
+@@ -320,6 +380,36 @@ void CSkillHandler::beforeValidate(JsonNode & object)
  	inheritNode("advanced");
  	inheritNode("expert");
  
@@ -259,137 +387,40 @@ index b771192..babc54e 100644
 +	else
 +		inheritNode("master");
 +
++	// Treat an empty/missing Master image entry as an explicit request to
++	// reuse the corresponding Expert image. This also supports partially
++	// specified Master image sets without leaving a blank size in the UI.
++	const JsonNode & masterNode = object["master"];
++	const JsonNode & expertNode = object["expert"];
++	const JsonNode & masterImages = masterNode["images"];
++	const JsonNode & expertImages = expertNode["images"];
++	if(expertImages.isStruct())
++	{
++		if(!masterImages.isStruct())
++			object["master"]["images"] = expertImages;
++		else
++		{
++			for(const std::string & imageSize : {"small", "medium", "large", "scenarioBonus"})
++			{
++				const JsonNode & masterImage = masterImages[imageSize];
++				const JsonNode & expertImage = expertImages[imageSize];
++				if((masterImage.isNull() || (masterImage.isString() && masterImage.String().empty())) && !expertImage.isNull())
++					object["master"]["images"][imageSize] = expertImage;
++			}
++		}
++	}
++
  	object.Struct().erase("base");
  }
  
 diff --git a/lib/CSkillHandler.h b/lib/CSkillHandler.h
-index 0979a4a..6be59a3 100644
+index 0979a4a..3d71dd4 100644
 --- a/lib/CSkillHandler.h
 +++ b/lib/CSkillHandler.h
-@@ -33,7 +33,7 @@ public:
+@@ -33,9 +33,12 @@ public:
  	};
  
  private:
 -	std::vector<LevelInfo> levels; // bonuses provided by basic, advanced and expert level
 +	std::vector<LevelInfo> levels; // bonuses provided by basic, advanced, expert and master levels
- 	void addNewBonus(const std::shared_ptr<Bonus> & b, int level);
- 	int32_t getIconIndex() const override;
- 
-diff --git a/lib/StartInfo.cpp b/lib/StartInfo.cpp
-index f4b9490..8c11aa7 100644
---- a/lib/StartInfo.cpp
-+++ b/lib/StartInfo.cpp
-@@ -295,7 +295,7 @@ void BattleOnlyModeStartInfo::serializeJson(JsonSerializeFormat & handler)
- 			{
- 				JsonArraySerializer inner = secSkillLevelArray.enterArray(j);
- 				inner->serializeId("skill", secSkillLevel[i][j].first);
--				inner->serializeEnum("masteryLevel", secSkillLevel[i][j].second, MasteryLevel::NONE, {"none", "basic", "advanced", "expert"});
-+				inner->serializeEnum("masteryLevel", secSkillLevel[i][j].second, MasteryLevel::NONE, {"none", "basic", "advanced", "expert", "master"});
- 				if(!handler.saving && secSkillLevel[i][j].first == SecondarySkill::NONE)
- 					secSkillLevel[i][j].second = MasteryLevel::NONE;
- 			}
-diff --git a/lib/callback/GameRandomizer.cpp b/lib/callback/GameRandomizer.cpp
-index fac0e9c..df75583 100644
---- a/lib/callback/GameRandomizer.cpp
-+++ b/lib/callback/GameRandomizer.cpp
-@@ -354,7 +354,9 @@ std::vector<SecondarySkill> GameRandomizer::rollSecondarySkills(const CGHeroInst
- 
- 	for(const auto & elem : hero->secSkills)
- 	{
--		if(elem.second < MasteryLevel::EXPERT)
-+		// Level-up options are rolled before the hero's level is incremented.
-+		// Therefore the 25th-level choice is generated while hero->level == 24.
-+		if(elem.second < MasteryLevel::EXPERT || (hero->level + 1 >= 25 && elem.second == MasteryLevel::EXPERT))
- 			basicAndAdv.insert(elem.first);
- 		none.erase(elem.first);
- 	}
-diff --git a/lib/constants/Enumerations.h b/lib/constants/Enumerations.h
-index 18d9b75..0d5f58d 100644
---- a/lib/constants/Enumerations.h
-+++ b/lib/constants/Enumerations.h
-@@ -123,6 +123,7 @@ namespace MasteryLevel
- 		BASIC,
- 		ADVANCED,
- 		EXPERT,
-+		MASTER,
- 		LEVELS_SIZE
- 	};
- }
-diff --git a/lib/constants/StringConstants.h b/lib/constants/StringConstants.h
-index fb7174a..554b504 100644
---- a/lib/constants/StringConstants.h
-+++ b/lib/constants/StringConstants.h
-@@ -50,7 +50,7 @@ namespace NSecondarySkill
- 
- 	const std::vector<std::string> levels =
- 	{
--		"none", "basic", "advanced", "expert"
-+		"none", "basic", "advanced", "expert", "master"
- 	};
- }
- 
-diff --git a/lib/entities/hero/CHero.h b/lib/entities/hero/CHero.h
-index d879b52..7686b11 100644
---- a/lib/entities/hero/CHero.h
-+++ b/lib/entities/hero/CHero.h
-@@ -43,7 +43,7 @@ public:
- 
- 	const CHeroClass * heroClass = nullptr;
- 
--	//initial secondary skills; first - ID of skill, second - level of skill (1 - basic, 2 - adv., 3 - expert)
-+	//initial secondary skills; first - ID of skill, second - level of skill (1 - basic, 2 - adv., 3 - expert, 4 - master)
- 	std::vector<std::pair<SecondarySkill, ui8>> secSkillsInit;
- 
- 	BonusList specialty;
-diff --git a/lib/mapObjects/CGHeroInstance.cpp b/lib/mapObjects/CGHeroInstance.cpp
-index b7deeeb..4186143 100644
---- a/lib/mapObjects/CGHeroInstance.cpp
-+++ b/lib/mapObjects/CGHeroInstance.cpp
-@@ -133,7 +133,7 @@ void CGHeroInstance::setSecSkillLevel(const SecondarySkill & which, int val, Cha
- {
- 	int currentLevel = getSecSkillLevel(which);
- 	int newLevel = mode == ChangeValueMode::ABSOLUTE ? val : currentLevel + val;
--	int newLevelClamped = std::clamp<int>(newLevel, MasteryLevel::NONE, MasteryLevel::EXPERT);
-+	int newLevelClamped = std::clamp<int>(newLevel, MasteryLevel::NONE, MasteryLevel::MASTER);
- 
- 	if (currentLevel == newLevelClamped)
- 		return; // no change
-diff --git a/lib/mapObjects/CGHeroInstance.h b/lib/mapObjects/CGHeroInstance.h
-index e36209a..eb376d4 100644
---- a/lib/mapObjects/CGHeroInstance.h
-+++ b/lib/mapObjects/CGHeroInstance.h
-@@ -92,7 +92,7 @@ public:
- 	/// If not NONE - then hero should use portrait from referenced hero type
- 	HeroTypeID customPortraitSource;
- 	si32 mana; // remaining spell points
--	std::vector<std::pair<SecondarySkill,ui8> > secSkills; //first - ID of skill, second - level of skill (1 - basic, 2 - adv., 3 - expert); if hero has ability (-1, -1) it meansthat it should have default secondary abilities
-+	std::vector<std::pair<SecondarySkill,ui8> > secSkills; //first - ID of skill, second - level of skill (1 - basic, 2 - adv., 3 - expert, 4 - master); if hero has ability (-1, -1) it meansthat it should have default secondary abilities
- 	EHeroGender gender;
- 
- 	std::string nameCustomTextId;
-diff --git a/lib/rewardable/Interface.cpp b/lib/rewardable/Interface.cpp
-index 38f231a..a1012f5 100644
---- a/lib/rewardable/Interface.cpp
-+++ b/lib/rewardable/Interface.cpp
-@@ -110,7 +110,7 @@ void Rewardable::Interface::grantRewardBeforeLevelup(IGameEventCallback & gameEv
- 	{
- 		int currentLevel = hero->getSecSkillLevel(entry.first);
- 		int newLevel = currentLevel + entry.second;
--		int newLevelClamped = std::clamp<int>(newLevel, MasteryLevel::NONE, MasteryLevel::EXPERT);
-+		int newLevelClamped = std::clamp<int>(newLevel, MasteryLevel::NONE, MasteryLevel::MASTER);
- 		bool canLearn = hero->getSecSkillLevel(entry.first) != 0 || hero->canLearnSkill();
- 
- 		if(currentLevel != newLevelClamped && canLearn)
-diff --git a/lib/rewardable/Reward.cpp b/lib/rewardable/Reward.cpp
-index 2950da4..a0d6daa 100644
---- a/lib/rewardable/Reward.cpp
-+++ b/lib/rewardable/Reward.cpp
-@@ -125,7 +125,7 @@ void Rewardable::Reward::loadComponents(std::vector<Component> & comps, const CG
- 		auto skillID = entry.first;
- 		int levelsGained = entry.second;
- 		int currentLevel = h ? h->getSecSkillLevel(skillID) : 0;
--		int finalLevel = std::clamp<int>(currentLevel + levelsGained, MasteryLevel::NONE, MasteryLevel::EXPERT);
-+		int finalLevel = std::clamp<int>(currentLevel + levelsGained, MasteryLevel::NONE, MasteryLevel::MASTER);
- 		if (finalLevel == MasteryLevel::NONE)
- 			comps.emplace_back(ComponentType::SEC_SKILL, entry.first);
- 		else
+ 	void addNewBonus(cons
